@@ -1,0 +1,596 @@
+---
+title: "PCA Demand"
+output: 
+  html_document:
+    toc: true
+    toc_depth: 6
+    toc_float: true
+date: "`r Sys.Date()`"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, warning=FALSE, message=FALSE}
+# load libraries 
+
+library(haven)       # for reading .dta files
+library(tidyverse)
+library(FactoMineR)  # for PCA
+library(fs)          # for path management
+library(readr)
+```
+
+# Weights 
+
+## data prep
+```{r}
+# Define paths
+# root <- "/Users/lewiswhite/CHAP_columbia/demand_study/Xander_Code/Endline writeup"
+# processed <- file.path(root, "processed")
+# raw <- file.path(root, "raw")
+
+
+# Load and merge data
+# estimating_sample <- read_dta(file.path(processed, "estimating_sample.dta"))
+# covariates <- read_dta(file.path(processed, "covariates.dta"))
+# 
+# df_weights <- left_join(estimating_sample, covariates, by = "pid") %>%
+#   filter(!is.na(pid)) %>%
+#   select(-starts_with("time_7_e"), -starts_with("tcost_ghc_7_e"), -starts_with("recost_ghc_7_e"),
+#          )
+
+
+
+
+baseline.dta = haven::read_dta("/Users/lewiswhite/CHAP_columbia/demand_study/baseline.dta")
+
+
+# baseline_participants <- baseline.dta %>% select(pid, vname)
+# write_csv(baseline_participants, "/Users/lewiswhite/CHAP_columbia/demand_study/demand_baseline_participants.csv")
+
+# check out data
+head(baseline.dta)
+
+# Rename variables to KHDSS-style PCA inputs
+baseline_clean <- baseline.dta %>%
+  rename(
+    house_rooms_fcorres = numrooms_b,
+    land_fcorres = hhldown_b,
+    aircon_fcorres = aircon_b,
+    animal_othr_fcorres = othani_b,
+    bike_fcorres = bicycle_b,
+    car_fcorres = car_b,
+    cattle_fcorres = cattle_b,
+    computer_fcorres = comput_b,
+    electricity_fcorres = electric_b,
+    fridge_fcorres = fridge_b,
+    internet_fcorres = internet_b,
+    mosquito_net_fcorres = itn_b,
+    motorcycle_fcorres = motorc_b,
+    pig_fcorres = pig_b,
+    poultry_fcorres = chicken_b,
+    radio_fcorres = radio_b,
+    sat_dish_fcorres = tvdish_b,
+    sew_fcorres = semach_b,
+    tables_fcorres = table_b,
+    tractor_fcorres = tract_b,
+    tricycles_fcorres = comveh_b,
+    tv_fcorres = tv_b,
+    cooking_room_fcorres = kitchen_b,
+    mobile_fcorres = store_b,
+    h2o_fcorres = water_b,
+    toilet_fcorres = toilet_b,
+    own_rent_fcorres = ownhouse_b,
+    floor_fcorres = floor_b,
+    roof_fcorres = roof_b,
+    ext_wall_fcorres = wall_b,
+    stove_fcorres = stove1_b
+  )
+  
+# Make combined binary variables 
+baseline_clean <- baseline_clean %>%  
+  mutate(
+    cart_donkey_fcorres = as.integer(cart_b > 0),
+    goat_sheep_fcorres = as.integer(sheep_b > 0),
+    mattresses_fcorres = as.integer(mattress_b > 0)
+  )
+
+# Clean to only keep relevant variables
+vars_to_keep <- c(
+  "house_rooms_fcorres", "land_fcorres", "aircon_fcorres", "animal_othr_fcorres",
+  "bike_fcorres", "car_fcorres", "cart_donkey_fcorres", "cattle_fcorres", "computer_fcorres",
+  "electricity_fcorres", "mattresses_fcorres", "fridge_fcorres", "goat_sheep_fcorres",
+  "internet_fcorres", "mobile_fcorres", "mosquito_net_fcorres", "motorcycle_fcorres",
+  "pig_fcorres", "poultry_fcorres", "radio_fcorres", "sat_dish_fcorres", "sew_fcorres",
+  "tables_fcorres", "tractor_fcorres", "tricycles_fcorres", "tv_fcorres", "cooking_room_fcorres",
+  "h2o_fcorres", "toilet_fcorres", "own_rent_fcorres", "floor_fcorres", "roof_fcorres",
+  "ext_wall_fcorres", "stove_fcorres"
+)
+
+# keep relevant vars 
+baseline_clean <- baseline_clean %>% select(any_of(vars_to_keep))
+
+# Step 2.1: Binarize variables (those without intensive margin)
+binary_vars <- c(
+  "aircon_fcorres", "animal_othr_fcorres", "bike_fcorres", "car_fcorres", "cattle_fcorres",
+  "computer_fcorres", "electricity_fcorres", "fridge_fcorres", "internet_fcorres",
+  "mobile_fcorres", "mosquito_net_fcorres", "motorcycle_fcorres", "pig_fcorres",
+  "poultry_fcorres", "radio_fcorres", "sat_dish_fcorres", "sew_fcorres", "tables_fcorres",
+  "tractor_fcorres", "tricycles_fcorres", "tv_fcorres"
+)
+
+baseline_clean <- baseline_clean %>%
+  mutate(across(all_of(binary_vars), ~ as.integer(. > 0)))
+
+# Step 2.2: Recoding categorical variables
+baseline_clean <- baseline_clean %>%
+  mutate(
+    has_kitchen = cooking_room_fcorres == 1,
+    house_own = own_rent_fcorres %in% c(1, 2),
+    house_norent = own_rent_fcorres %in% c(3, 4),
+    water_piped = h2o_fcorres == 11,
+    water_public = h2o_fcorres == 12,
+    water_well = h2o_fcorres %in% c(13, 14, 15),
+    toilet_flush = toilet_fcorres == 1,
+    toilet_latrine_vent = toilet_fcorres == 2,
+    toilet_latrine_pit = toilet_fcorres %in% c(3, 4),
+    floor_cement = floor_fcorres == 1,
+    roof_metal = roof_fcorres == 1,
+    wall_cement = ext_wall_fcorres == 1,
+    stove_stone = stove_fcorres %in% c(1, 2),
+    stove_solidfuel = stove_fcorres == 4
+  )
+
+logical_vars <- c(
+  "has_kitchen", "house_own", "house_norent",
+  "water_piped", "water_public", "water_well",
+  "toilet_flush", "toilet_latrine_vent", "toilet_latrine_pit",
+  "floor_cement", "roof_metal", "wall_cement",
+  "stove_stone", "stove_solidfuel"
+)
+
+# Convert TRUE/FALSE to 1/0 because `PCA()` can't handle non intergers
+baseline_clean <- baseline_clean %>%
+  mutate(across(all_of(logical_vars), as.integer))
+
+# Step 3: Estimate PCA
+pca_vars <- c(
+  "house_rooms_fcorres", "land_fcorres", "aircon_fcorres", "animal_othr_fcorres",
+  "goat_sheep_fcorres", "bike_fcorres", "car_fcorres", "cart_donkey_fcorres",
+  "cattle_fcorres", "computer_fcorres", "electricity_fcorres", "mattresses_fcorres",
+  "fridge_fcorres", "internet_fcorres", "mobile_fcorres", "mosquito_net_fcorres",
+  "motorcycle_fcorres", "pig_fcorres", "poultry_fcorres", "radio_fcorres",
+  "sat_dish_fcorres", "sew_fcorres", "tables_fcorres", "tractor_fcorres",
+  "tricycles_fcorres", "tv_fcorres", "has_kitchen", "house_own", "house_norent",
+  "water_piped", "water_public", "water_well", "toilet_flush", "toilet_latrine_vent",
+  "toilet_latrine_pit", "floor_cement", "roof_metal", "wall_cement",
+  "stove_stone", "stove_solidfuel"
+)
+
+# check one of each vars
+baseline_clean %>% select(cart_donkey_fcorres, aircon_fcorres, has_kitchen) %>% head()
+
+
+baseline_pca <- baseline_clean %>% select(all_of(pca_vars)) %>% drop_na()
+
+nrow(baseline_pca)
+```
+
+## Run PCA 
+
+```{r}
+pca_result <- PCA(baseline_clean %>% select(all_of(pca_vars)) %>% drop_na(), graph = FALSE)
+
+# store loadings (weights for each var)
+pc1_weights_r <- pca_result$var$coord[, 1]
+
+pca_result$var$coord[, 1] %>% head() # check out weights
+
+pca_result$ind$coord[, 1] %>% head() # check out pc1 scores
+```
+
+
+## Compare R vs. Stata PC1 weights
+```{r}
+pc1_weights_xander <- readxl::read_excel("~/CHAP_columbia/demand_study/archive/pc1_weights_xander.xlsx")
+
+pc1_weights_x_new <- readxl::read_excel("~/CHAP_columbia/demand_study/archive/PCA1_weights_xander_new.xlsx")
+
+
+# Extract the weights from my PCA result
+pc1_weights_r_df <- tibble(
+  variable = names(pc1_weights_r),
+  r_weight = round(pc1_weights_r, 6)
+)
+
+comparison <- pc1_weights_x_new %>%
+  rename(xander_weight = weight,
+         variable = ...5) %>%
+  left_join(pc1_weights_r_df, by = "variable") %>%
+  mutate(
+    r_div_xander = r_weight/xander_weight)
+
+median(comparison$r_div_xander) 
+```
+
+## Save output 
+```{r}
+# write_csv(comparison, "/Users/lewiswhite/CHAP_columbia/demand_study/pca_weight_comparison_20250615.csv")
+
+# Save PCA model for reuse
+saveRDS(pca_result, file = file.path("/Users/lewiswhite/CHAP_columbia/demand_study/pca_result.rds"))
+```
+
+
+# Generate PC1 Scores 
+
+## data prep
+
+```{r}
+# Read data
+df_scores <- read_csv("/Users/lewiswhite/CHAP_columbia/demand_study/KHDSS_partial_clean.csv") %>%
+  janitor::clean_names()
+
+# sample_participants <- df_scores %>% select(hh_id, village, hh_size) %>%
+#   rename(hh_size_cumulative = hh_size)
+
+# write_csv(sample_participants, "/Users/lewiswhite/Desktop/khdss_partial_participants.csv")
+
+# Keep selected variables
+df_scores <- df_scores %>%
+  select(
+    village, hh_size, house_rooms_fcorres, land_fcorres, aircon_fcorres,
+    animal_othr_fcorres, bike_fcorres, car_fcorres, cart_fcorres, donkey_fcorres,
+    cattle_fcorres, computer_fcorres, electricity_fcorres,
+    foam_matt_fcorres, spring_matt_fcorres, straw_matt_fcorres,
+    fridge_fcorres, goat_fcorres, sheep_fcorres, internet_fcorres, mobile_fcorres,
+    mosquito_net_fcorres, motorcycle_fcorres, pig_fcorres, poultry_fcorres,
+    radio_fcorres, sat_dish_fcorres, sew_fcorres, tables_fcorres, tractor_fcorres,
+    tricycles_fcorres, tv_fcorres, cooking_room_fcorres, h2o_fcorres, toilet_fcorres,
+    own_rent_scorres, floor_fcorres, roof_fcorres, ext_wall_fcorres, stove_fcorres,
+    hhage, hh_id
+  )
+
+# Combine indicator variables
+df_scores <- df_scores %>%
+  mutate(
+    goat_sheep_fcorres   = ifelse((goat_fcorres + sheep_fcorres) > 0, 1, 0),
+    mattresses_fcorres   = ifelse((foam_matt_fcorres + spring_matt_fcorres + straw_matt_fcorres) > 0, 1, 0),
+    cart_donkey_fcorres  = ifelse((cart_fcorres + donkey_fcorres) > 0, 1, 0),
+    has_kitchen          = case_when(
+      cooking_room_fcorres == 1 ~ 1,
+      cooking_room_fcorres == 2 ~ 0,
+      is.na(cooking_room_fcorres) ~ 0
+    )
+  )
+
+# Recoded binary variables from categorical fields
+df_scores <- df_scores %>%
+  mutate(house_own = ifelse(own_rent_scorres %in% c(1, 2), 1, 0),
+    house_norent = ifelse(own_rent_scorres %in% c(3, 4), 1, 0),
+    
+    water_piped = ifelse(h2o_fcorres %in% c(1, 2), 1, 0),
+    water_public = ifelse(h2o_fcorres == 3, 1, 0),
+    water_well = ifelse(h2o_fcorres %in% c(4, 5, 6), 1, 0),
+    
+    toilet_flush = ifelse(toilet_fcorres < 6, 1, 0),
+    toilet_latrine_vent = ifelse(toilet_fcorres == 6, 1, 0),
+    toilet_latrine_pit = ifelse(toilet_fcorres %in% c(7, 8), 1, 0),
+    
+    floor_cement = ifelse(floor_fcorres == 1, 1, 0),
+    roof_metal = ifelse(roof_fcorres == 9, 1, 0),
+    wall_cement = ifelse(ext_wall_fcorres == 20, 1, 0),
+    
+    stove_stone           = ifelse(stove_fcorres == 9, 1, 0),
+    stove_solidfuel       = ifelse(stove_fcorres == 8, 1, 0)
+  ) 
+
+# check out data
+df_scores %>% select(has_kitchen, goat_sheep_fcorres, water_piped, stove_solidfuel) %>% tail()
+```
+
+## Load PCA Model and Predict PC1 Scores
+
+```{r}
+# Load original PCA model from baseline
+pca_model <- readRDS("/Users/lewiswhite/CHAP_columbia/demand_study/pca_result.rds")
+
+# Extract variables used in original PCA
+pca_vars <- names(pca_model$call$X)
+
+
+# Predict component 1 scores for new data
+df_scores <- df_scores %>%
+  mutate(pca1_score = predict(pca_model, newdata = ., type = "scores")$coord[, 1],
+         missing_pca = is.na(pca1_score))
+
+df_scores %>% select(hh_id, pca1_score) %>% head()  # Show predicted scores
+
+
+# Summary of missing scores (should be no missing)
+summary(df_scores$missing_pca)
+
+
+summary(df_scores$pca1_score)
+```
+
+
+
+# Binning 
+
+```{r}
+df_scores_simple <- df_scores %>% select(village, hhage, hh_size, pca1_score)
+
+# OPTION 1: DROP MISSING DATA ----
+
+# Drop rows with missing values in any binning variable
+bin_data <- df_scores_simple %>%
+  filter(!is.na(hhage) & !is.na(hh_size) & !is.na(pca1_score))
+
+# Create terciles for each variable
+bin_data_terciles <- bin_data %>%
+  mutate(
+    hhage_tercile = ntile(hhage, 3),
+    hh_size_tercile = ntile(hh_size, 3),
+    pca1_tercile = ntile(pca1_score, 3),
+    combined_bin = paste0("age", hhage_tercile, "_size", hh_size_tercile, "_pca", pca1_tercile)
+  )
+
+
+summary_df <- bin_data_terciles %>%
+  group_by(village, combined_bin) %>%
+  summarise(
+    n_households = n(),
+    mean_hhage = mean(hhage),
+    mean_hh_size = mean(hh_size),
+    mean_pca1_score = mean(pca1_score),
+    .groups = "drop"
+  )
+
+
+# write_csv(summary_df, "/Users/lewiswhite/CHAP_columbia/demand_study/tercile_cross_summary.csv")
+
+
+# OPTION 2: INCLUDE MISSING AS SEPARATE GROUP FOR EACH VILLAGE (ADDS JUST 1 MORE) ----
+bin_data_terciles <- df_scores_simple %>%
+  mutate(
+    # Flag for any missing
+    missing_any = is.na(hhage) | is.na(hh_size) | is.na(pca1_score),
+    
+    # Only assign terciles if complete
+    hhage_tercile = if_else(missing_any, NA_integer_, ntile(hhage, 3)),
+    hh_size_tercile = if_else(missing_any, NA_integer_, ntile(hh_size, 3)),
+    pca1_tercile = if_else(missing_any, NA_integer_, ntile(pca1_score, 3)),
+    
+    # Combined bin: 27 combinations or 'missing_bin'
+    combined_bin = if_else(
+      missing_any,
+      "missing_bin",
+      paste0("age", hhage_tercile, "_size", hh_size_tercile, "_pca", pca1_tercile)
+    )
+  )
+
+summary_df <- bin_data_terciles %>%
+  group_by(village, combined_bin) %>%
+  summarise(
+    n_households = n(),
+    mean_hhage = mean(hhage, na.rm = TRUE),
+    mean_hh_size = mean(hh_size, na.rm = TRUE),
+    mean_pca1_score = mean(pca1_score, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# write_csv(summary_df, "/Users/lewiswhite/CHAP_columbia/demand_study/tercile_cross_summary_with_missing_bin.csv")
+
+
+
+## OPTION 3: INLCUDE MISSING DATA AS SEPARATE GROUP INTERACTED WITH VARS AND OTHER TERCILES 4x4x4 = 64 possible options ----
+
+bin_data_terciles <- df_scores_simple %>%
+  mutate(
+    hhage_tercile = if_else(is.na(hhage), 4, ntile(hhage, 3)),
+    hh_size_tercile = if_else(is.na(hh_size), 4, ntile(hh_size, 3)),
+    pca1_tercile = if_else(is.na(pca1_score), 4, ntile(pca1_score, 3)),
+    combined_bin = paste0("age", hhage_tercile,
+                          "_size", hh_size_tercile,
+                          "_pca", pca1_tercile)
+  )
+
+summary_df <- bin_data_terciles %>%
+  group_by(village, combined_bin) %>%
+  summarise(
+    n_households = n(),
+    mean_hhage = mean(hhage),
+    mean_hh_size = mean(hh_size),
+    mean_pca1_score = mean(pca1_score),
+    .groups = "drop"
+  )
+
+# update NA with mean grouped by village and non-missing terciles 
+# Step 1: Prep the data
+summary_df_clean <- summary_df %>%
+  separate(combined_bin, into = c("age_bin", "size_bin", "pca_bin"), sep = "_", remove = FALSE) %>%
+  mutate(
+    age_terc = as.integer(str_remove(age_bin, "age")),
+    size_terc = as.integer(str_remove(size_bin, "size")),
+    pca_terc = as.integer(str_remove(pca_bin, "pca"))
+  )
+
+# Step 2: Impute mean_hhage where age_terc == 4
+impute_age <- summary_df_clean %>%
+  filter(age_terc != 4) %>%
+  group_by(village, size_terc, pca_terc) %>%
+  summarise(impute_hhage = mean(mean_hhage, na.rm = TRUE), .groups = "drop")
+
+# Step 3: Impute mean_hh_size where size_terc == 4
+impute_size <- summary_df_clean %>%
+  filter(size_terc != 4) %>%
+  group_by(village, age_terc, pca_terc) %>%
+  summarise(impute_hh_size = mean(mean_hh_size, na.rm = TRUE), .groups = "drop")
+
+# Step 4: Impute mean_pca1_score where pca_terc == 4
+impute_pca <- summary_df_clean %>%
+  filter(pca_terc != 4) %>%
+  group_by(village, age_terc, size_terc) %>%
+  summarise(impute_pca1 = mean(mean_pca1_score, na.rm = TRUE), .groups = "drop")
+
+# Step 5: Join and fill
+summary_df_imputed <- summary_df_clean %>%
+  left_join(impute_age,  by = c("village", "size_terc", "pca_terc")) %>%
+  left_join(impute_size, by = c("village", "age_terc", "pca_terc")) %>%
+  left_join(impute_pca,  by = c("village", "age_terc", "size_terc")) %>%
+  mutate(
+    mean_hhage = if_else(age_terc == 4, impute_hhage, mean_hhage),
+    mean_hh_size = if_else(size_terc == 4, impute_hh_size, mean_hh_size),
+    mean_pca1_score = if_else(pca_terc == 4, impute_pca1, mean_pca1_score)
+  ) %>%
+  select(village, combined_bin, n_households, mean_hhage, mean_hh_size, mean_pca1_score)
+
+
+
+summary_df_imputed <- summary_df_clean %>%
+  left_join(impute_age,  by = c("village", "size_terc", "pca_terc")) %>%
+  left_join(impute_size, by = c("village", "age_terc", "pca_terc")) %>%
+  left_join(impute_pca,  by = c("village", "age_terc", "size_terc")) %>%
+  mutate(
+    # Impute values
+    mean_hhage = if_else(age_terc == 4, impute_hhage, mean_hhage),
+    mean_hh_size = if_else(size_terc == 4, impute_hh_size, mean_hh_size),
+    mean_pca1_score = if_else(pca_terc == 4, impute_pca1, mean_pca1_score),
+
+    # Add imputation flags only when actual imputation occurred
+  hhage_imputed = if_else(age_terc == 4 & !is.na(impute_hhage), "Yes", "No"),
+  hh_size_imputed = if_else(size_terc == 4 & !is.na(impute_hh_size), "Yes", "No"),
+  pca1_imputed = if_else(pca_terc == 4 & !is.na(impute_pca1), "Yes", "No")
+) %>%
+  select(
+    village, combined_bin, n_households,
+    mean_hhage, mean_hh_size, mean_pca1_score, hhage_imputed, hh_size_imputed, pca1_imputed
+  )
+
+
+
+# write_csv(summary_df_imputed, "/Users/lewiswhite/CHAP_columbia/demand_study/tercile_missing_imputed_cross_summary.csv")
+
+```
+
+
+# plot hh_size
+```{r}
+df_scores %>% 
+  filter(!is.na(hh_size)) %>% 
+  ggplot(aes(x = hh_size)) + 
+  geom_histogram(bins = 20, fill = "steelblue", color = "white") +
+  theme_minimal() +
+  labs(x = "hh size", y = "freq", title = "Distribution of HH Size")
+  
+library(kableExtra)
+
+df_scores %>% mutate(
+  hh_size_group = case_when(hh_size == 0 ~ "a. 0",
+                          hh_size == 1 ~ "b. 1",
+                          hh_size %in% c(2,3,4) ~ "c. 2-4",
+                          hh_size >= 5 & hh_size <= 9 ~ "d. 5-9",
+                          hh_size >= 10 & hh_size <= 19 ~ "e. 10-19",
+                          hh_size >= 20 & hh_size <= 34 ~ "f. 20-34",
+                          hh_size >= 35 & hh_size <= 60 ~ "g. 35-60",
+                          hh_size >= 61 ~ "h. >60")) %>%
+  group_by(hh_size_group) %>%
+  summarise(freq = n()) %>%
+  kable() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover"), # Adds bootstrap styling options
+    full_width = F, # Adjusts the width of the table to fit the content
+    position = "left" # Aligns the table to the left
+  )
+  
+```
+
+
+
+# archive binning 
+
+```{r}
+df_scores_simple <- df_scores %>% select(village, hhage, hh_size, pca1_score)
+
+
+# Helper function to create deciles 
+create_deciles <- function(x) {
+  if (sum(!is.na(x)) < 10) return(rep(NA, length(x)))
+  return(ntile(x, 10))
+}
+
+# Create deciles per village for each variable
+df_binned <- df_scores_simple %>%
+  group_by(village) %>%
+  mutate(
+    decile_hhage = create_deciles(hhage),
+    decile_hh_size = create_deciles(hh_size),
+    decile_pca1 = create_deciles(pca1_score)
+  ) %>%
+  ungroup()
+
+
+# Function to summarize by decile
+summarize_decile <- function(df, decile_col, decile_var, other_vars) {
+  df %>%
+    filter(!is.na(.data[[decile_col]])) %>%
+    group_by(village, .data[[decile_col]]) %>%
+    summarise(
+      n_households = n(),
+      # mean for each var
+      dplyr::across(
+        all_of(other_vars),
+        ~ mean(.x, na.rm = TRUE),
+        .names = "mean_{.col}"
+      ),
+      # count of non-missing obs for each var
+      dplyr::across(
+        all_of(other_vars),
+        ~ sum(!is.na(.x)),
+        .names = "n_nonmissing_{.col}"
+      ),
+      .groups = "drop"
+    ) %>%
+    rename(decile = .data[[decile_col]]) %>%
+    mutate(var_binned = decile_var)
+}
+
+
+
+all_vars <- c("hhage", "hh_size", "pca1_score")
+
+summary_hhage <- summarize_decile(df_binned, "decile_hhage", "hhage", all_vars)
+summary_hh_size <- summarize_decile(df_binned, "decile_hh_size", "hh_size", all_vars)
+summary_pca1 <- summarize_decile(df_binned, "decile_pca1", "pca1_score", all_vars)
+
+# Combine
+decile_summary <- bind_rows(summary_hhage, summary_hh_size, summary_pca1) %>%
+  select(village, var_binned, decile, n_households, everything())
+
+
+# NA counts per village
+na_summary <- df_scores_simple %>%
+  group_by(village) %>%
+  summarise(
+    total_households = n(),
+    na_hhage = sum(is.na(hhage)),
+    na_hh_size = sum(is.na(hh_size)),
+    na_pca1_score = sum(is.na(pca1_score)),
+    .groups = "drop"
+  )
+
+# View results
+decile_summary
+na_summary
+
+# write_csv(decile_summary, "/Users/lewiswhite/CHAP_columbia/demand_study/example_demand_decile_summary.csv")
+# write_csv(na_summary, "/Users/lewiswhite/CHAP_columbia/demand_study/example_demand_na_summary.csv")
+
+```
+
+
+
+

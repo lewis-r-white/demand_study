@@ -47,3 +47,13 @@ po/*~
 
 # RStudio Connect folder
 rsconnect/
+
+*.csv
+*.numbers
+*.rds
+*.xlsx
+*.html
+*.zip
+*.dta
+*archive
+*HDSS Instruments

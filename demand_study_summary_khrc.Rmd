@@ -1,0 +1,208 @@
+---
+title: "PCA Demand"
+output: 
+  html_document:
+    toc: true
+    toc_depth: 6
+    toc_float: true
+date: "`r Sys.Date()`"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, warning=FALSE, message=FALSE}
+# load libraries 
+
+library(haven)       # for reading .dta files
+library(tidyverse)
+library(FactoMineR)  # for PCA
+library(fs)          # for path management
+library(readr)
+library(readxl)
+
+```
+
+# Generate PC1 Scores 
+
+## Data prep
+
+This section loads the KHDSS dataset and recodes variables to match the format used in the original PCA model from the demand study baseline. Please update the file path in the `read_csv()` line to point to the full KHDSS dataset.
+
+
+```{r}
+# Read data (REPLACE WITH FULL KHDSS DATA + CORRESPONDING FILE PATH)
+df_scores <- read_csv("/Users/lewiswhite/CHAP_columbia/demand_study/KHDSS_partial_clean.csv") %>%  
+  janitor::clean_names()
+
+# Keep selected variables
+df_scores <- df_scores %>%
+  select(
+    village, hh_size, house_rooms_fcorres, land_fcorres, aircon_fcorres,
+    animal_othr_fcorres, bike_fcorres, car_fcorres, cart_fcorres, donkey_fcorres,
+    cattle_fcorres, computer_fcorres, electricity_fcorres,
+    foam_matt_fcorres, spring_matt_fcorres, straw_matt_fcorres,
+    fridge_fcorres, goat_fcorres, sheep_fcorres, internet_fcorres, mobile_fcorres,
+    mosquito_net_fcorres, motorcycle_fcorres, pig_fcorres, poultry_fcorres,
+    radio_fcorres, sat_dish_fcorres, sew_fcorres, tables_fcorres, tractor_fcorres,
+    tricycles_fcorres, tv_fcorres, cooking_room_fcorres, h2o_fcorres, toilet_fcorres,
+    own_rent_scorres, floor_fcorres, roof_fcorres, ext_wall_fcorres, stove_fcorres,
+    hhage, hh_id
+  )
+
+# Combine indicator variables
+df_scores <- df_scores %>%
+  mutate(
+    goat_sheep_fcorres   = ifelse((goat_fcorres + sheep_fcorres) > 0, 1, 0),
+    mattresses_fcorres   = ifelse((foam_matt_fcorres + spring_matt_fcorres + straw_matt_fcorres) > 0, 1, 0),
+    cart_donkey_fcorres  = ifelse((cart_fcorres + donkey_fcorres) > 0, 1, 0),
+    has_kitchen          = case_when(
+      cooking_room_fcorres == 1 ~ 1,
+      cooking_room_fcorres == 2 ~ 0,
+      is.na(cooking_room_fcorres) ~ 0
+    )
+  )
+
+# Recoded binary variables from categorical fields
+df_scores <- df_scores %>%
+  mutate(house_own = ifelse(own_rent_scorres %in% c(1, 2), 1, 0),
+    house_norent = ifelse(own_rent_scorres %in% c(3, 4), 1, 0),
+    
+    water_piped = ifelse(h2o_fcorres %in% c(1, 2), 1, 0),
+    water_public = ifelse(h2o_fcorres == 3, 1, 0),
+    water_well = ifelse(h2o_fcorres %in% c(4, 5, 6), 1, 0),
+    
+    toilet_flush = ifelse(toilet_fcorres < 6, 1, 0),
+    toilet_latrine_vent = ifelse(toilet_fcorres == 6, 1, 0),
+    toilet_latrine_pit = ifelse(toilet_fcorres %in% c(7, 8), 1, 0),
+    
+    floor_cement = ifelse(floor_fcorres == 1, 1, 0),
+    roof_metal = ifelse(roof_fcorres == 9, 1, 0),
+    wall_cement = ifelse(ext_wall_fcorres == 20, 1, 0),
+    
+    stove_stone           = ifelse(stove_fcorres == 9, 1, 0),
+    stove_solidfuel       = ifelse(stove_fcorres == 8, 1, 0)
+  ) 
+
+# check out data
+df_scores %>% select(has_kitchen, goat_sheep_fcorres, water_piped, stove_solidfuel) %>% tail()
+```
+
+## Load PCA Model and Predict PC1 Scores
+
+This step loads the pre-estimated PCA model (from the demand study baseline data) and uses it to calculate the first principal component (PC1) for each household in the KHDSS data. Please update the path to the `.rds` file.
+
+```{r}
+# Load original PCA model from baseline
+pca_model <- readRDS("/Users/lewiswhite/CHAP_columbia/demand_study/pca_result.rds") # REPLACE WITH YOUR FILE PATH
+
+# Extract variables used in original PCA
+pca_vars <- names(pca_model$call$X)
+
+
+# Predict component 1 scores for new data
+df_scores <- df_scores %>%
+  mutate(pca1_score = predict(pca_model, newdata = ., type = "scores")$coord[, 1],
+         missing_pca = is.na(pca1_score))
+
+df_scores %>% select(hh_id, pca1_score) %>% head()  # Show predicted scores
+
+
+# Summary of missing scores (should be no missing)
+summary(df_scores$missing_pca)
+summary(df_scores$pca1_score)
+```
+
+## Binning 
+
+We divide households into terciles for age, household size, and PCA score. Missing values are handled by creating a 4th group in each dimension. Where possible, missing values are imputed using averages from households with the same values in the other two dimensions. The final output is a summary table of 64 bins per village.
+
+
+```{r}
+## INLCUDE MISSING DATA AS SEPARATE GROUP INTERACTED WITH VARS AND OTHER TERCILES 4x4x4 = 64 possible options. Impute missing values using other available data ----
+
+df_scores_simple <- df_scores %>% select(village, hhage, hh_size, pca1_score)
+
+bin_data_terciles <- df_scores_simple %>%
+  mutate(
+    hhage_tercile = if_else(is.na(hhage), 4, ntile(hhage, 3)),
+    hh_size_tercile = if_else(is.na(hh_size), 4, ntile(hh_size, 3)),
+    pca1_tercile = if_else(is.na(pca1_score), 4, ntile(pca1_score, 3)),
+    combined_bin = paste0("age", hhage_tercile,
+                          "_size", hh_size_tercile,
+                          "_pca", pca1_tercile)
+  )
+
+summary_df <- bin_data_terciles %>%
+  group_by(village, combined_bin) %>%
+  summarise(
+    n_households = n(),
+    mean_hhage = mean(hhage),
+    mean_hh_size = mean(hh_size),
+    mean_pca1_score = mean(pca1_score),
+    .groups = "drop"
+  )
+
+# update NA with mean grouped by village and non-missing terciles 
+# Step 1: Prep the data
+summary_df_clean <- summary_df %>%
+  separate(combined_bin, into = c("age_bin", "size_bin", "pca_bin"), sep = "_", remove = FALSE) %>%
+  mutate(
+    age_terc = as.integer(str_remove(age_bin, "age")),
+    size_terc = as.integer(str_remove(size_bin, "size")),
+    pca_terc = as.integer(str_remove(pca_bin, "pca"))
+  )
+
+# Step 2: Impute mean_hhage where age_terc == 4
+impute_age <- summary_df_clean %>%
+  filter(age_terc != 4) %>%
+  group_by(village, size_terc, pca_terc) %>%
+  summarise(impute_hhage = mean(mean_hhage, na.rm = TRUE), .groups = "drop")
+
+# Step 3: Impute mean_hh_size where size_terc == 4
+impute_size <- summary_df_clean %>%
+  filter(size_terc != 4) %>%
+  group_by(village, age_terc, pca_terc) %>%
+  summarise(impute_hh_size = mean(mean_hh_size, na.rm = TRUE), .groups = "drop")
+
+# Step 4: Impute mean_pca1_score where pca_terc == 4
+impute_pca <- summary_df_clean %>%
+  filter(pca_terc != 4) %>%
+  group_by(village, age_terc, size_terc) %>%
+  summarise(impute_pca1 = mean(mean_pca1_score, na.rm = TRUE), .groups = "drop")
+
+# Step 5: Join and fill
+summary_df_imputed <- summary_df_clean %>%
+  left_join(impute_age,  by = c("village", "size_terc", "pca_terc")) %>%
+  left_join(impute_size, by = c("village", "age_terc", "pca_terc")) %>%
+  left_join(impute_pca,  by = c("village", "age_terc", "size_terc")) %>%
+  mutate(
+    # Impute values
+    mean_hhage = if_else(age_terc == 4, impute_hhage, mean_hhage),
+    mean_hh_size = if_else(size_terc == 4, impute_hh_size, mean_hh_size),
+    mean_pca1_score = if_else(pca_terc == 4, impute_pca1, mean_pca1_score),
+
+    # Add imputation flags only when actual imputation occurred
+  hhage_imputed = if_else(age_terc == 4 & !is.na(impute_hhage), "Yes", "No"),
+  hh_size_imputed = if_else(size_terc == 4 & !is.na(impute_hh_size), "Yes", "No"),
+  pca1_imputed = if_else(pca_terc == 4 & !is.na(impute_pca1), "Yes", "No")
+) %>%
+  select(
+    village, combined_bin, n_households,
+    mean_hhage, mean_hh_size, mean_pca1_score, hhage_imputed, hh_size_imputed, pca1_imputed
+  )
+
+# check out result
+head(summary_df_imputed)
+```
+
+## Export Output 
+
+This step writes the final summary table to a CSV file. Update the file path to specify where you’d like to save the output.
+
+```{r}
+# write output 
+write_csv(summary_df_imputed, "/Users/lewiswhite/CHAP_columbia/demand_study/tercile_missing_imputed_cross_summary.csv") ## REPLACE WITH YOUR FILE PATH
+```
+
